@@ -37,6 +37,8 @@ package: test
 
 clean:
 	@rm -rf $(OUT_DIR) coverage *.tgz
+serve: build
+	node tools/server.js
 
 ci: clean deps check lint test package
 

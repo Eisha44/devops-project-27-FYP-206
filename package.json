@@ -10,7 +10,8 @@
     "start": "node tools/server.js",
     "test": "node --test",
     "build": "node tools/build.js",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "start": "node tools/server.js"
   },
   "keywords": [],
   "author": "",
