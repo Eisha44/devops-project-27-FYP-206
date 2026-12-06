@@ -1,3 +1,4 @@
+
 name: CI
 
 on:
@@ -15,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Lint
@@ -28,11 +29,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Test with coverage
         run: make coverage
+      - name: smoke test
+        run: |
+          PORT=8080 APP_ENV=ci node tools/server.js &
+          curl --fail --silent --retry 5 --retry-connrefused --retry-delay 1 \
+            http://localhost:8080/health
       - uses: actions/upload-artifact@v4
         with:
           name: coverage
@@ -64,7 +70,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Build and package
@@ -83,7 +89,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm audit --audit-level=high
