@@ -1,27 +1,25 @@
-
 const { test } = require('node:test');
 const assert = require('node:assert');
-
 const { loadConfig } = require('../tools/config');
 
 test('uses default configuration values', () => {
-  const config = loadConfig({});
-
-  assert.strictEqual(config.port, 3000);
-  assert.strictEqual(config.siteDir, 'out');
-  assert.strictEqual(config.appEnv, 'development');
+  assert.deepStrictEqual(loadConfig({}), {
+    port: 3000,
+    siteDir: 'out',
+    appEnv: 'development',
+  });
 });
 
 test('loads configuration from environment variables', () => {
-  const config = loadConfig({
+  assert.deepStrictEqual(loadConfig({
     PORT: '8080',
     SITE_DIR: 'public',
     APP_ENV: 'production',
+  }), {
+    port: 8080,
+    siteDir: 'public',
+    appEnv: 'production',
   });
-
-  assert.strictEqual(config.port, 8080);
-  assert.strictEqual(config.siteDir, 'public');
-  assert.strictEqual(config.appEnv, 'production');
 });
 
 test('rejects an invalid port', () => {

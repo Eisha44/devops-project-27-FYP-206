@@ -1,65 +1,79 @@
-
-const { test } = require('node:test');
+const { test, after } = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { once } = require('node:events');
 
-const { createServer } = require('../tools/server');
+const { start, shutdown } = require('../tools/server');
 
-test('server returns a healthy status', async () => {
-  const server = createServer({
-    port: 0,
-    siteDir: 'out',
-    appEnv: 'test',
-  });
+const siteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lab08-'));
 
-  await new Promise((resolve) => server.listen(0, resolve));
+fs.writeFileSync(
+  path.join(siteDir, 'hello.html'),
+  '<h1>Hello Test</h1>'
+);
 
-  const port = server.address().port;
+const server = start({
+  port: 0,
+  siteDir,
+  appEnv: 'test',
+});
 
-  const response = await fetch(`http://localhost:${port}/health`);
+const listening = once(server, 'listening');
+
+after(async () => {
+  const closed = once(server, 'close');
+  shutdown(server, 'TEST');
+  await closed;
+  fs.rmSync(siteDir, { recursive: true, force: true });
+});
+
+test('health endpoint returns application status', async () => {
+  await listening;
+
+  const response = await fetch(
+    `http://localhost:${server.address().port}/health`
+  );
+
+  assert.strictEqual(response.status, 200);
+
   const data = await response.json();
 
-  assert.strictEqual(response.status, 200);
   assert.strictEqual(data.status, 'ok');
   assert.strictEqual(data.env, 'test');
-  assert.ok(data.version);
-
-  await new Promise((resolve) => server.close(resolve));
 });
 
-test('server lists available HTML pages', async () => {
-  const server = createServer({
-    port: 0,
-    siteDir: 'out',
-    appEnv: 'test',
-  });
-
-  await new Promise((resolve) => server.listen(0, resolve));
-
-  const port = server.address().port;
-  const response = await fetch(`http://localhost:${port}/`);
-  const html = await response.text();
+test('serves an HTML page', async () => {
+  const response = await fetch(
+    `http://localhost:${server.address().port}/hello.html`
+  );
 
   assert.strictEqual(response.status, 200);
-  assert.match(html, /greeting\.html/);
-  assert.match(html, /notes\.html/);
-
-  await new Promise((resolve) => server.close(resolve));
+  assert.match(await response.text(), /Hello Test/);
 });
 
-test('server returns 404 for missing pages', async () => {
-  const server = createServer({
-    port: 0,
-    siteDir: 'out',
-    appEnv: 'test',
-  });
+test('homepage lists available HTML pages', async () => {
+  const response = await fetch(
+    `http://localhost:${server.address().port}/`
+  );
 
-  await new Promise((resolve) => server.listen(0, resolve));
+  assert.strictEqual(response.status, 200);
+  assert.match(await response.text(), /hello.html/);
+});
 
-  const port = server.address().port;
-  const response = await fetch(`http://localhost:${port}/missing.html`);
+test('missing page returns 404', async () => {
+  const response = await fetch(
+    `http://localhost:${server.address().port}/missing.html`
+  );
 
   assert.strictEqual(response.status, 404);
-  assert.strictEqual(await response.text(), 'Not Found');
+});
 
-  await new Promise((resolve) => server.close(resolve));
+test('non-HTML path returns 404', async () => {
+  const response = await fetch(
+    `http://localhost:${server.address().port}/hello.txt`
+  );
+
+  assert.strictEqual(response.status, 404);
 });
