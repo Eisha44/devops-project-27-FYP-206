@@ -47,3 +47,5 @@ coverage: build
 	node --test --experimental-test-coverage \
 	  --test-reporter=spec --test-reporter-destination=stdout \
 	  --test-reporter=lcov --test-reporter-destination=coverage/lcov.info
+serve: build
+	@npm start
