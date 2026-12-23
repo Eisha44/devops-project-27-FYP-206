@@ -1,8 +1,11 @@
 #!/usr/bin/env node
+
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { loadConfig } = require('./config');
+const { createVisitCounter } = require('./db');
 const { version } = require('../package.json');
 
 function log(fields) {
@@ -12,8 +15,20 @@ function log(fields) {
   }));
 }
 
-function createServer(config) {
-  return http.createServer((req, res) => {
+function sendJson(res, status, body) {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+function sendHtml(res, body) {
+  res.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+  });
+  res.end(body);
+}
+
+function createServer(config, counter) {
+  return http.createServer(async (req, res) => {
     const started = Date.now();
 
     res.on('finish', () => log({
@@ -26,25 +41,56 @@ function createServer(config) {
     const { pathname } = new URL(req.url, 'http://localhost');
 
     if (pathname === '/health') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({
+      return sendJson(res, 200, {
         status: 'ok',
         version,
         env: config.appEnv,
-      }));
-      return;
+        served_by: os.hostname(),
+      });
+    }
+
+    if (pathname === '/visits') {
+      if (!counter) {
+        return sendJson(res, 503, {
+          error: 'no database configured',
+        });
+      }
+
+      try {
+        const increment = counter.increment || counter.hit;
+        const visits = await increment.call(counter);
+
+        return sendJson(res, 200, {
+          visits,
+          served_by: os.hostname(),
+        });
+      } catch (error) {
+        log({
+          event: 'database_error',
+          message: error.message,
+        });
+
+        return sendJson(res, 500, {
+          error: 'Database error',
+        });
+      }
     }
 
     if (pathname === '/') {
       fs.readdir(config.siteDir, (err, names) => {
         if (err) {
-          res.writeHead(500, { 'content-type': 'text/plain' });
+          res.writeHead(500, {
+            'content-type': 'text/plain',
+          });
           res.end('Server error\n');
           return;
         }
 
         const pages = names.filter((name) => name.endsWith('.html'));
-        const links = pages.map((page) => `<p><a href="/${page}">${page}</a></p>`);
+        const links = pages.map(
+          (page) => `<p><a href="/${page}">${page}</a></p>`
+        );
+
         sendHtml(res, links.join('\n'));
       });
       return;
@@ -54,7 +100,9 @@ function createServer(config) {
 
     fs.readFile(path.join(config.siteDir, name), (err, body) => {
       if (err || !name.endsWith('.html')) {
-        res.writeHead(404, { 'content-type': 'text/plain' });
+        res.writeHead(404, {
+          'content-type': 'text/plain',
+        });
         res.end('not found\n');
         return;
       }
@@ -64,13 +112,8 @@ function createServer(config) {
   });
 }
 
-function sendHtml(res, body) {
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-  res.end(body);
-}
-
-function start(config) {
-  const server = createServer(config);
+function start(config, counter) {
+  const server = createServer(config, counter);
 
   server.listen(config.port, () => log({
     event: 'server_started',
@@ -82,25 +125,58 @@ function start(config) {
   return server;
 }
 
-function shutdown(server, signal) {
+function shutdown(server, signal, counter) {
   log({ event: 'shutdown', signal });
 
-  server.close(() => {
-    log({ event: 'server_closed' });
+  server.close(async () => {
+    try {
+      if (counter) {
+        const close = counter.close || counter.end;
+        await close.call(counter);
+      }
+
+      log({ event: 'server_closed' });
+    } catch (error) {
+      log({
+        event: 'shutdown_error',
+        message: error.message,
+      });
+    }
   });
 }
 
 if (require.main === module) {
-  try {
+  async function main() {
     const config = loadConfig();
-    const server = start(config);
+    let counter = null;
 
-    process.on('SIGTERM', () => shutdown(server, 'SIGTERM'));
-    process.on('SIGINT', () => shutdown(server, 'SIGINT'));
-  } catch (error) {
-    console.error(error.message);
-    process.exit(1);
+    try {
+      if (config.dbUrl) {
+        counter = createVisitCounter(config.dbUrl);
+        await counter.check();
+      }
+
+      const server = start(config, counter);
+
+      process.on('SIGTERM', () => {
+        shutdown(server, 'SIGTERM', counter);
+      });
+
+      process.on('SIGINT', () => {
+        shutdown(server, 'SIGINT', counter);
+      });
+    } catch (error) {
+      console.error(error.message);
+
+      if (counter) {
+        await counter.close();
+      }
+
+      process.exit(1);
+    }
   }
+
+  main();
 }
 
 module.exports = { createServer, start, shutdown };
