@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -14,7 +15,19 @@ function log(fields) {
   }));
 }
 
-function createServer(config, visitCounter) {
+function sendJson(res, status, body) {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+function sendHtml(res, body) {
+  res.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+  });
+  res.end(body);
+}
+
+function createServer(config, counter) {
   return http.createServer(async (req, res) => {
     const started = Date.now();
 
@@ -28,43 +41,56 @@ function createServer(config, visitCounter) {
     const { pathname } = new URL(req.url, 'http://localhost');
 
     if (pathname === '/health') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({
+      return sendJson(res, 200, {
         status: 'ok',
         version,
         env: config.appEnv,
         served_by: os.hostname(),
-      }));
-      return;
+      });
     }
 
     if (pathname === '/visits') {
-      try {
-        const count = await visitCounter.increment();
-
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({
-          visits: count,
-          served_by: os.hostname(),
-        }));
-      } catch (error) {
-        log({ event: 'database_error', message: error.message });
-        res.writeHead(500, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Database error' }));
+      if (!counter) {
+        return sendJson(res, 503, {
+          error: 'no database configured',
+        });
       }
-      return;
+
+      try {
+        const increment = counter.increment || counter.hit;
+        const visits = await increment.call(counter);
+
+        return sendJson(res, 200, {
+          visits,
+          served_by: os.hostname(),
+        });
+      } catch (error) {
+        log({
+          event: 'database_error',
+          message: error.message,
+        });
+
+        return sendJson(res, 500, {
+          error: 'Database error',
+        });
+      }
     }
 
     if (pathname === '/') {
       fs.readdir(config.siteDir, (err, names) => {
         if (err) {
-          res.writeHead(500, { 'content-type': 'text/plain' });
+          res.writeHead(500, {
+            'content-type': 'text/plain',
+          });
           res.end('Server error\n');
           return;
         }
 
         const pages = names.filter((name) => name.endsWith('.html'));
-        const links = pages.map((page) => `<p><a href="/${page}">${page}</a></p>`);
+        const links = pages.map(
+          (page) => `<p><a href="/${page}">${page}</a></p>`
+        );
+
         sendHtml(res, links.join('\n'));
       });
       return;
@@ -74,7 +100,9 @@ function createServer(config, visitCounter) {
 
     fs.readFile(path.join(config.siteDir, name), (err, body) => {
       if (err || !name.endsWith('.html')) {
-        res.writeHead(404, { 'content-type': 'text/plain' });
+        res.writeHead(404, {
+          'content-type': 'text/plain',
+        });
         res.end('not found\n');
         return;
       }
@@ -84,13 +112,8 @@ function createServer(config, visitCounter) {
   });
 }
 
-function sendHtml(res, body) {
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-  res.end(body);
-}
-
-function start(config, visitCounter) {
-  const server = createServer(config, visitCounter);
+function start(config, counter) {
+  const server = createServer(config, counter);
 
   server.listen(config.port, () => log({
     event: 'server_started',
@@ -102,18 +125,22 @@ function start(config, visitCounter) {
   return server;
 }
 
-function shutdown(server, signal, visitCounter) {
+function shutdown(server, signal, counter) {
   log({ event: 'shutdown', signal });
 
   server.close(async () => {
     try {
-      if (visitCounter) {
-        await visitCounter.close();
+      if (counter) {
+        const close = counter.close || counter.end;
+        await close.call(counter);
       }
 
       log({ event: 'server_closed' });
     } catch (error) {
-      log({ event: 'shutdown_error', message: error.message });
+      log({
+        event: 'shutdown_error',
+        message: error.message,
+      });
     }
   });
 }
@@ -121,18 +148,30 @@ function shutdown(server, signal, visitCounter) {
 if (require.main === module) {
   async function main() {
     const config = loadConfig();
-    const visitCounter = createVisitCounter(config.dbUrl);
+    let counter = null;
 
     try {
-      await visitCounter.check();
+      if (config.dbUrl) {
+        counter = createVisitCounter(config.dbUrl);
+        await counter.check();
+      }
 
-      const server = start(config, visitCounter);
+      const server = start(config, counter);
 
-      process.on('SIGTERM', () => shutdown(server, 'SIGTERM', visitCounter));
-      process.on('SIGINT', () => shutdown(server, 'SIGINT', visitCounter));
+      process.on('SIGTERM', () => {
+        shutdown(server, 'SIGTERM', counter);
+      });
+
+      process.on('SIGINT', () => {
+        shutdown(server, 'SIGINT', counter);
+      });
     } catch (error) {
       console.error(error.message);
-      await visitCounter.close();
+
+      if (counter) {
+        await counter.close();
+      }
+
       process.exit(1);
     }
   }

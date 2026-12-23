@@ -1,23 +1,23 @@
 const { Pool } = require('pg');
 
-function createVisitCounter(dbUrl) {
-  const pool = new Pool({
-    connectionString: dbUrl,
-  });
-
+function visitCounter(pool) {
   return {
-    async check() {
-      await pool.query('SELECT 1');
-
-      await pool.query(`
-        CREATE TABLE IF NOT EXISTS visits (
-          id INTEGER PRIMARY KEY,
-          count INTEGER NOT NULL
-        )
-      `);
+    async init() {
+      try {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS visits (
+            id INTEGER PRIMARY KEY,
+            count INTEGER NOT NULL
+          )
+        `);
+      } catch (error) {
+        if (error.code !== '23505') {
+          throw error;
+        }
+      }
     },
 
-    async increment() {
+    async hit() {
       const result = await pool.query(`
         INSERT INTO visits (id, count)
         VALUES (1, 1)
@@ -29,10 +29,22 @@ function createVisitCounter(dbUrl) {
       return result.rows[0].count;
     },
 
-    async close() {
+    async end() {
       await pool.end();
     },
   };
 }
 
-module.exports = { createVisitCounter };
+function createVisitCounter(dbUrl) {
+  const counter = visitCounter(
+    new Pool({ connectionString: dbUrl })
+  );
+
+  return {
+    check: () => counter.init(),
+    increment: () => counter.hit(),
+    close: () => counter.end(),
+  };
+}
+
+module.exports = { createVisitCounter, visitCounter };

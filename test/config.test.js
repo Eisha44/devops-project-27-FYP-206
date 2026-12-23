@@ -7,7 +7,7 @@ test('uses default configuration values', () => {
     port: 3000,
     siteDir: 'out',
     appEnv: 'development',
-    dbUrl: undefined,
+    dbUrl: null,
   });
 });
 
