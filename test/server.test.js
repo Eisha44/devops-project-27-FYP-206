@@ -77,3 +77,67 @@ test('non-HTML path returns 404', async () => {
 
   assert.strictEqual(response.status, 404);
 });
+
+test('/visits without a database is a 503', async () => {
+  const response = await fetch(
+    `http://localhost:${server.address().port}/visits`
+  );
+
+  assert.strictEqual(response.status, 503);
+});
+
+test('/visits returns the count from the counter', async () => {
+  const counter = {
+    hit: async () => 5,
+    end: async () => {},
+  };
+
+  const s = start({
+    port: 0,
+    siteDir,
+    appEnv: 'test',
+  }, counter);
+
+  await once(s, 'listening');
+
+  const response = await fetch(
+    `http://localhost:${s.address().port}/visits`
+  );
+
+  const body = await response.json();
+
+  assert.strictEqual(response.status, 200);
+  assert.strictEqual(body.visits, 5);
+  assert.strictEqual(body.served_by, os.hostname());
+
+  const closed = once(s, 'close');
+  shutdown(s, 'test', counter);
+  await closed;
+});
+
+test('a database error is a 500, not a crash', async () => {
+  const counter = {
+    hit: async () => {
+      throw new Error('gone');
+    },
+    end: async () => {},
+  };
+
+  const s = start({
+    port: 0,
+    siteDir,
+    appEnv: 'test',
+  }, counter);
+
+  await once(s, 'listening');
+
+  const response = await fetch(
+    `http://localhost:${s.address().port}/visits`
+  );
+
+  assert.strictEqual(response.status, 500);
+
+  const closed = once(s, 'close');
+  shutdown(s, 'test', counter);
+  await closed;
+});

@@ -7,6 +7,7 @@ test('uses default configuration values', () => {
     port: 3000,
     siteDir: 'out',
     appEnv: 'development',
+    dbUrl: null,
   });
 });
 
@@ -15,10 +16,12 @@ test('loads configuration from environment variables', () => {
     PORT: '8080',
     SITE_DIR: 'public',
     APP_ENV: 'production',
+    DB_URL: 'postgres://site:secret@db:5432/site',
   }), {
     port: 8080,
     siteDir: 'public',
     appEnv: 'production',
+    dbUrl: 'postgres://site:secret@db:5432/site',
   });
 });
 
