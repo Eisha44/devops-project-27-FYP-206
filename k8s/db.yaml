@@ -1,26 +1,16 @@
-# k8s/db.yaml — PROVIDED for Lab 11. PostgreSQL, kept simple: one copy, one disk.
-# The password comes from the Secret "site-db", never from this file.
-apiVersion: v1
-kind: PersistentVolumeClaim       # Compose's named volume: "I need 1 GiB"
-metadata:
-  name: pgdata
-spec:
-  accessModes: [ReadWriteOnce]
-  resources:
-    requests: { storage: 1Gi }
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: db
 spec:
-  replicas: 1                     # never more: two servers must not share a disk
-  strategy: { type: Recreate }    # on an update, stop the old one first
+  replicas: 1
   selector:
-    matchLabels: { app: db }
+    matchLabels:
+      app: db
   template:
     metadata:
-      labels: { app: db }
+      labels:
+        app: db
     spec:
       containers:
         - name: postgres
@@ -29,29 +19,41 @@ spec:
             - containerPort: 5432
           env:
             - name: POSTGRES_USER
-              value: site
+              value: "site"
+            - name: POSTGRES_DB
+              value: "site"
             - name: POSTGRES_PASSWORD
               valueFrom:
-                secretKeyRef: { name: site-db, key: DB_PASSWORD }
-          readinessProbe:
-            exec:
-              command: [pg_isready, -h, 127.0.0.1, -U, site, -d, site]
-            periodSeconds: 5
-          resources:
-            requests: { cpu: 100m, memory: 128Mi }
-            limits: { cpu: 500m, memory: 256Mi }
+                secretKeyRef:
+                  name: db-secret
+                  key: DB_PASSWORD
           volumeMounts:
-            - name: data
+            - name: postgres-data
               mountPath: /var/lib/postgresql
       volumes:
-        - name: data
-          persistentVolumeClaim: { claimName: pgdata }
+        - name: postgres-data
+          persistentVolumeClaim:
+            claimName: postgres-data
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: db
 spec:
-  selector: { app: db }
+  selector:
+    app: db
   ports:
     - port: 5432
+      targetPort: 5432
+  type: ClusterIP
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi

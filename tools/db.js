@@ -35,10 +35,17 @@ function visitCounter(pool) {
   };
 }
 
+
 function createVisitCounter(dbUrl) {
-  const counter = visitCounter(
-    new Pool({ connectionString: dbUrl })
-  );
+
+  const pool = new Pool({ connectionString: dbUrl });
+
+  pool.on('error', (error) => {
+    console.error('Unexpected database pool error:', error.message);
+  });
+
+  const counter = visitCounter(pool);
+
 
   return {
     check: () => counter.init(),
