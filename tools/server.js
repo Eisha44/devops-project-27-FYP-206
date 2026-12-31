@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { loadConfig } = require('./config');
-const { createVisitCounter } = require('./db');
+const { visitCounter } = require('./db');
+const { Pool } = require('pg');
 const { version } = require('../package.json');
 
 function log(fields) {
@@ -152,9 +153,18 @@ if (require.main === module) {
 
     try {
       if (config.dbUrl) {
-        counter = createVisitCounter(config.dbUrl);
-        await counter.check();
-      }
+  const pool = new Pool({ connectionString: config.dbUrl });
+
+  // Without this handler, losing an idle connection crashes the process.
+  // The pool opens a new connection on the next query, so only log it.
+  pool.on('error', (err) => log({
+    msg: 'database connection lost',
+    error: err.message
+  }));
+
+  counter = visitCounter(pool);
+  await counter.init();
+}
 
       const server = start(config, counter);
 
